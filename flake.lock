@@ -1,0 +1,63 @@
+{
+  "nodes": {
+    "esp-rs": {
+      "inputs": {
+        "esp-rs-src": "esp-rs-src",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795121811,
+        "narHash": "sha256-+YC5J7rqdr13wmrxM6BflA7dL2M1AjEr94E0bXcuw+Q=",
+        "owner": "leighleighleigh",
+        "repo": "esp-rs-nix",
+        "rev": "b6aa61acd2c508d0bd3a16c1893f713f57cc04eb",
+        "type": "github"
+      },
+      "original": {
+        "owner": "leighleighleigh",
+        "repo": "esp-rs-nix",
+        "type": "github"
+      }
+    },
+    "esp-rs-src": {
+      "flake": false,
+      "locked": {
+        "path": "./",
+        "type": "path"
+      },
+      "original": {
+        "path": "./",
+        "type": "path"
+      },
+      "parent": [
+        "esp-rs"
+      ]
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1797460341,
+        "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "esp-rs": "esp-rs",
+        "nixpkgs": "nixpkgs"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
