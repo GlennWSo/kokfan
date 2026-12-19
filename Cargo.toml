@@ -1,11 +1,11 @@
 [package]
 edition      = "2024"
-name         = "/home/gws/s3-embassy/"
+name         = "s3-embassy"
 rust-version = "1.88"
 version      = "0.1.0"
 
 [[bin]]
-name = "/home/gws/s3-embassy/"
+name = "s3-embassy"
 path = "./src/bin/main.rs"
 
 [dependencies]
