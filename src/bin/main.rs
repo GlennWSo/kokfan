@@ -7,6 +7,7 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
+use esp_hal::gpio::{Level, OutputConfig};
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{clock::CpuClock, interrupt::software::SoftwareInterruptControl};
 
@@ -61,9 +62,12 @@ async fn main(spawner: Spawner) -> ! {
     // TODO: Spawn some tasks
     let _ = spawner;
 
+    let mut pin =
+        esp_hal::gpio::Output::new(peripherals.GPIO2, Level::Low, OutputConfig::default());
     loop {
         Timer::after(Duration::from_secs(1)).await;
         println!("Async tick!");
+        pin.toggle();
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.1.0/examples
