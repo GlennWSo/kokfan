@@ -7,13 +7,21 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use esp_hal::gpio::{Level, OutputConfig};
+use core::sync::atomic::{AtomicU8, Ordering};
+
+use embassy_futures::select::{Either, Select, select};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use esp_hal::gpio::{Input, InputConfig, Level, OutputConfig, Pull};
+use esp_hal::i2c::master::I2c;
 use esp_hal::timer::timg::TimerGroup;
+use esp_hal::{Blocking, i2c};
 use esp_hal::{clock::CpuClock, interrupt::software::SoftwareInterruptControl};
 
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_println::println;
+use s3_embassy::{Channel, DigitalOutputs};
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -36,39 +44,113 @@ async fn main(spawner: Spawner) -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
-    // The following pins are used to bootstrap the chip. They are available
-    // for use, but check the datasheet of the module for more information on them.
-    // - GPIO0
-    // - GPIO3
-    // - GPIO45
-    // - GPIO46
-    // These GPIO pins are in use by some feature of the module and should not be used.
-    let _ = peripherals.GPIO27;
-    let _ = peripherals.GPIO28;
-    let _ = peripherals.GPIO29;
-    let _ = peripherals.GPIO30;
-    let _ = peripherals.GPIO31;
-    let _ = peripherals.GPIO32;
-    let _ = peripherals.GPIO33;
-    let _ = peripherals.GPIO34;
-    let _ = peripherals.GPIO35;
-    let _ = peripherals.GPIO36;
-    let _ = peripherals.GPIO37;
-
+    {
+        // The following pins are used to bootstrap the chip. They are available
+        // for use, but check the datasheet of the module for more information on them.
+        // - GPIO0
+        // - GPIO3
+        // - GPIO45
+        // - GPIO46
+        // These GPIO pins are in use by some feature of the module and should not be used.
+        let _ = peripherals.GPIO27;
+        let _ = peripherals.GPIO28;
+        let _ = peripherals.GPIO29;
+        let _ = peripherals.GPIO30;
+        let _ = peripherals.GPIO31;
+        let _ = peripherals.GPIO32;
+        let _ = peripherals.GPIO33;
+        let _ = peripherals.GPIO34;
+        let _ = peripherals.GPIO35;
+        let _ = peripherals.GPIO36;
+        let _ = peripherals.GPIO37;
+    };
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     let sw_interrupt = SoftwareInterruptControl::new(peripherals.SW_INTERRUPT);
     esp_rtos::start(timg0.timer0, sw_interrupt.software_interrupt0);
 
-    // TODO: Spawn some tasks
-    let _ = spawner;
+    let di_cfg = InputConfig::default().with_pull(Pull::Up);
+    let input_7 = Input::new(peripherals.GPIO10, di_cfg); // DI7
+    let input_8 = Input::new(peripherals.GPIO11, di_cfg); // DI8
+    spawner.spawn(fan_signal().unwrap());
+    spawner.spawn(watch_di(input_7, Channel::D7).unwrap());
+    spawner.spawn(watch_di(input_8, Channel::D8).unwrap());
 
+    let i2c = I2c::new(peripherals.I2C0, i2c::master::Config::default())
+        .unwrap()
+        .with_sda(peripherals.GPIO42)
+        .with_scl(peripherals.GPIO41);
+
+    let mut digital_out = DigitalOutputs::new(i2c).unwrap_or_else(|e| {
+        println!("ops {e}");
+        panic!()
+    });
+    digital_out.set(Channel::D5, false).unwrap();
     let mut pin =
         esp_hal::gpio::Output::new(peripherals.GPIO2, Level::Low, OutputConfig::default());
+
+    // input_8.wait_for()
     loop {
-        Timer::after(Duration::from_secs(1)).await;
-        println!("Async tick!");
-        pin.toggle();
+        let run_fan = FAN_CMD.wait().await;
+        pin.set_level(run_fan.into());
+        digital_out.set(Channel::D8, run_fan).unwrap();
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.1.0/examples
+}
+
+static INPUT_MEM_01: AtomicU8 = AtomicU8::new(0);
+static INPUT_CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+static FAN_CMD: Signal<CriticalSectionRawMutex, bool> = Signal::new();
+
+#[embassy_executor::task]
+async fn fan_signal() {
+    let mut fan_on = false;
+    FAN_CMD.signal(fan_on);
+    let overtime = Duration::from_secs(10);
+    let mut any_input;
+    loop {
+        any_input = INPUT_MEM_01.load(Ordering::Acquire) != 0;
+        match (any_input, fan_on) {
+            (true, _) => {
+                println!("Logic: Input active -> Requesting Fan ON");
+                fan_on = true;
+                FAN_CMD.signal(fan_on);
+                INPUT_CHANGED.wait().await;
+            }
+            (false, true) => {
+                println!("Logic: No input, starting overtime timer");
+                match select(INPUT_CHANGED.wait(), Timer::after(overtime)).await {
+                    Either::First(_input_changed) => {}
+                    Either::Second(_timer) => {
+                        println!("Logic: Overtime is done, shutdown fan");
+                        fan_on = false;
+                        FAN_CMD.signal(fan_on);
+                        INPUT_CHANGED.wait().await;
+                    }
+                }
+            }
+            (false, false) => {
+                INPUT_CHANGED.wait().await;
+            }
+        };
+    }
+}
+
+#[embassy_executor::task(pool_size = 2)]
+async fn watch_di(mut di: Input<'static>, channel: Channel) {
+    let shift = channel as u8;
+    let mask: u8 = 1 << (shift);
+    INPUT_CHANGED.signal(());
+
+    loop {
+        di.wait_for_any_edge().await;
+        Timer::after_millis(20).await;
+        let active = di.is_low();
+        if active {
+            INPUT_MEM_01.fetch_or(mask, Ordering::Release);
+        } else {
+            INPUT_MEM_01.fetch_and(!mask, Ordering::Release);
+        };
+        INPUT_CHANGED.signal(());
+    }
 }
