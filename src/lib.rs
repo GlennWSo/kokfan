@@ -2,7 +2,6 @@
 
 use esp_hal::{
     Blocking,
-    gpio::Input,
     i2c::{self, master::I2c},
 };
 
