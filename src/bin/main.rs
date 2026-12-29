@@ -69,11 +69,13 @@ async fn main(spawner: Spawner) -> ! {
     esp_rtos::start(timg0.timer0, sw_interrupt.software_interrupt0);
 
     let di_cfg = InputConfig::default().with_pull(Pull::Up);
-    let input_7 = Input::new(peripherals.GPIO10, di_cfg); // DI7
-    let input_8 = Input::new(peripherals.GPIO11, di_cfg); // DI8
+    let input_1 = Input::new(peripherals.GPIO4, di_cfg); // DI1
+    let input_2 = Input::new(peripherals.GPIO5, di_cfg); // DI2
+    // let input_7 = Input::new(peripherals.GPIO10, di_cfg); // DI7
+    // let input_8 = Input::new(peripherals.GPIO11, di_cfg); // DI8
     spawner.spawn(fan_signal().unwrap());
-    spawner.spawn(watch_di(input_7, Channel::D7).unwrap());
-    spawner.spawn(watch_di(input_8, Channel::D8).unwrap());
+    spawner.spawn(watch_di(input_1, Channel::D1, true).unwrap());
+    spawner.spawn(watch_di(input_2, Channel::D1, false).unwrap());
 
     let i2c = I2c::new(peripherals.I2C0, i2c::master::Config::default())
         .unwrap()
@@ -84,21 +86,17 @@ async fn main(spawner: Spawner) -> ! {
         println!("ops {e}");
         panic!()
     });
-    digital_out.set(Channel::D5, false).unwrap();
-    let mut pin =
-        esp_hal::gpio::Output::new(peripherals.GPIO2, Level::Low, OutputConfig::default());
-
-    // input_8.wait_for()
+    digital_out.set(Channel::D1, true).unwrap(); // when high it blocks output current
     loop {
         let run_fan = FAN_CMD.wait().await;
-        pin.set_level(run_fan.into());
-        digital_out.set(Channel::D8, run_fan).unwrap();
+        // pin1.set_level(run_fan.into());
+        digital_out.set(Channel::D1, !run_fan).unwrap();
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.1.0/examples
 }
 
-static INPUT_MEM_01: AtomicU8 = AtomicU8::new(0);
+static INPUT_MEM: AtomicU8 = AtomicU8::new(0);
 static INPUT_CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static FAN_CMD: Signal<CriticalSectionRawMutex, bool> = Signal::new();
 
@@ -106,10 +104,10 @@ static FAN_CMD: Signal<CriticalSectionRawMutex, bool> = Signal::new();
 async fn fan_signal() {
     let mut fan_on = false;
     FAN_CMD.signal(fan_on);
-    let overtime = Duration::from_secs(10);
+    let overtime = Duration::from_secs(1);
     let mut any_input;
     loop {
-        any_input = INPUT_MEM_01.load(Ordering::Acquire) != 0;
+        any_input = INPUT_MEM.load(Ordering::Acquire) != 0;
         match (any_input, fan_on) {
             (true, _) => {
                 println!("Logic: Input active -> Requesting Fan ON");
@@ -130,6 +128,7 @@ async fn fan_signal() {
                 }
             }
             (false, false) => {
+                println!("Logic: No input, but fan is already of, doing nothing...");
                 INPUT_CHANGED.wait().await;
             }
         };
@@ -137,19 +136,21 @@ async fn fan_signal() {
 }
 
 #[embassy_executor::task(pool_size = 2)]
-async fn watch_di(mut di: Input<'static>, channel: Channel) {
-    let shift = channel as u8;
+async fn watch_di(mut digital_input: Input<'static>, logic_channel: Channel, off_switch: bool) {
+    let shift = logic_channel as u8;
     let mask: u8 = 1 << (shift);
     INPUT_CHANGED.signal(());
 
     loop {
-        di.wait_for_any_edge().await;
-        Timer::after_millis(20).await;
-        let active = di.is_low();
-        if active {
-            INPUT_MEM_01.fetch_or(mask, Ordering::Release);
+        digital_input.wait_for_falling_edge().await;
+        // Timer::after(duration)
+        Timer::after_millis(50).await;
+        if off_switch {
+            println!("off switch triggered");
+            INPUT_MEM.fetch_and(!mask, Ordering::Release);
         } else {
-            INPUT_MEM_01.fetch_and(!mask, Ordering::Release);
+            println!("on switch triggered");
+            INPUT_MEM.fetch_or(mask, Ordering::Release);
         };
         INPUT_CHANGED.signal(());
     }
